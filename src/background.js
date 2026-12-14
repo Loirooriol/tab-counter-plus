@@ -34,7 +34,66 @@ const allWindows = undefined;
 const events = {
   tabs: new Map(),
   windows: new Map(),
+  theme: new Map(),
 };
+
+let themeColors = {};
+
+function cssColor(color) {
+  if (Array.isArray(color)) {
+    return `${color.length === 4 ? "rgba" : "rgb"}(${color})`;
+  }
+  return color;
+}
+
+function isColorDark(color) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.fillStyle = color;
+  ctx.fillRect(0, 0, 1, 1);
+  const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data;
+  if (a < 128) {
+    return null;
+  }
+  return (((r * 299) + (g * 587) + (b * 114)) / 1000) < 128;
+}
+
+function iconTextColor() {
+  if (prefs.colorEnabled) {
+    return prefs.color;
+  }
+  const prefersDark = matchMedia("(prefers-color-scheme: dark)").matches;
+  let color = null;
+  for (const key of ["icons", "toolbar_text", "bookmark_text"]) {
+    if (themeColors[key]) {
+      color = cssColor(themeColors[key]);
+      break;
+    }
+  }
+  if (!color && themeColors.toolbar) {
+    const dark = isColorDark(cssColor(themeColors.toolbar));
+    if (dark !== null) {
+      color = dark ? "#ffffff" : "#000000";
+    }
+  }
+  if (!color) {
+    const frameText = themeColors.tab_background_text || themeColors.textcolor;
+    if (frameText) {
+      color = cssColor(frameText);
+    }
+  }
+  if (color) {
+    if (prefersDark && isColorDark(color) === true) {
+      return "#ffffff";
+    }
+    return color;
+  }
+  return prefersDark ? "#ffffff" : "#000000";
+}
+
+async function refreshTheme() {
+  const theme = await browser.theme.getCurrent();
+  themeColors = theme && theme.colors ? theme.colors : {};
+}
 
 let svgDataIcon;
 function svgDataIcon_(text) {
@@ -51,7 +110,7 @@ function svgDataIcon_(text) {
     dominantBaseline: "central",
     textAnchor: "middle",
     fontFamily: "'Segoe UI', 'DejaVu Sans', sans-serif",
-    fill: prefs.colorEnabled ? prefs.color : "transparent",
+    fill: iconTextColor(),
   });
   root.style.backgroundColor = prefs.bgColorEnabled ? prefs.bgColor : "transparent";
   root.appendChild(node);
@@ -143,8 +202,22 @@ function clearCounters() {
   browser.browserAction.setIcon({imageData: null});
 }
 
+async function onThemeUpdated() {
+  await refreshTheme();
+  if (prefs.useBadge || prefs.colorEnabled) {
+    return;
+  }
+  svgDataIcon = svgDataIcon_;
+  for (const [windowId, num] of numTabs) {
+    show(windowId, num);
+  }
+}
+
 async function startup() {
+  await refreshTheme();
   initCounters();
+
+  events.theme.set("onUpdated", onThemeUpdated);
 
   events.tabs.set("onCreated", ({windowId}) => {
     increase(windowId, +1);
@@ -236,4 +309,5 @@ function shutdown() {
     }
   });
   await startup();
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", onThemeUpdated);
 })();
